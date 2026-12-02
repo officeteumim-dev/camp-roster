@@ -146,6 +146,19 @@ async function reportNow(db, camp, by) {
   return makeReport(db, camp, { date: zoned(now, tz).date, from, to: now.toISOString(), manual: true, by });
 }
 
+// Links to the small pictures of the campers on a report, for the Photo column. The pictures are private,
+// so each link is signed and stops working after two weeks.
+async function reportPhotos(db, data) {
+  try {
+    const ids = (data.list || []).flatMap(f => (f.campers || []).map(c => c.id)).filter(Boolean);
+    if (!ids.length) return {};
+    const { data: rows } = await db.from('campers').select('id, photo_path').in('id', ids).not('photo_path', 'is', null);
+    if (!rows?.length) return {};
+    const { data: urls } = await db.storage.from('camper-photos').createSignedUrls(rows.map(r => r.photo_path.replace(/\/photo-([^/]+)$/, '/thumb-$1')), 14 * 86400);
+    return Object.fromEntries(rows.map((r, i) => [r.id, urls?.[i]?.signedUrl]).filter(x => x[1]));
+  } catch { return {}; }   // a report without pictures is better than no report
+}
+
 async function makeReport(db, camp, { date, from, to, manual, by = null }) {
   const s = camp.settings || {}, tz = camp.timezone || 'America/New_York';
   const data = must(await db.rpc('registration_report', { p_camp: camp.id, p_from: from, p_to: to }), 'report');
@@ -157,7 +170,8 @@ async function makeReport(db, camp, { date, from, to, manual, by = null }) {
   if (!to_.length) return { id: ins.data.id, made: true, sent: 0 };
   const { data: items } = await db.from('perm_items').select('key, label').eq('camp_id', camp.id).eq('kind', 'field');
   const labels = Object.fromEntries((items || []).map(i => [i.key, i.label]));
-  const email = buildReportEmail(camp, data, appUrl(), tz, reportColumns(s.report_columns, labels));
+  const columns = reportColumns(s.report_columns, labels);
+  const email = buildReportEmail(camp, data, appUrl(), tz, columns, columns.some(c => c.key === 'photo') ? await reportPhotos(db, data) : {});
   let error = null;
   try {
     const r = await fetch('https://api.resend.com/emails', {

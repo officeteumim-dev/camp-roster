@@ -1879,6 +1879,7 @@
     ['name', 'Camper', function (c) { return c.name; }],
     ['last', 'Last name', function (c) { return c.last_name || String(c.name || '').split(' ').slice(1).join(' '); }],
     ['first', 'First name', function (c) { return c.first_name || String(c.name || '').split(' ')[0]; }],
+    ['photo', 'Photo', function () { return ''; }],
     ['grade', 'Grade', function (c) { return c.grade; }],
     ['sessions', 'Sessions', function (c) { return (c.sessions || []).join(' & '); }],
     ['division', 'Division', function (c) { return (c.divisions || []).join(' & '); }],
@@ -1961,6 +1962,7 @@
           return '<tr' + (p ? ' class="pending"' : '') + '>' + cols.map(function (c) {
             var v = c.get(r.c, r.f, data), isName = ['name', 'first', 'last'].indexOf(c.key) >= 0, note = isName && p && !named ? ' <span class="small muted">(not approved yet)</span>' : '';
             if (isName) named = true;
+            if (c.key === 'photo') { var ph = S.photos && S.photos.camp === S.camp.id && S.photos.map[r.c.id]; return '<td class="phcol">' + (ph && ph.thumb ? '<img class="thumb" loading="lazy" alt="" src="' + esc(ph.thumb) + '">' : '') + '</td>'; }
             return '<td>' + (isName && r.c.id ? '<a href="#camper/' + esc(r.c.id) + '">' + esc(v) + '</a>' : esc(v)) + note + '</td>';
           }).join('') + '</tr>';
         }).join('') +
@@ -1970,7 +1972,8 @@
     $main.innerHTML = '<p class="muted">Loading…</p>';
     Promise.all([
       DB.from('daily_reports').select('*').eq('camp_id', S.camp.id).order('period_end', { ascending: false }).limit(60),
-      id ? Promise.resolve({ data: null }) : DB.rpc('registration_preview', { p_camp: S.camp.id })
+      id ? Promise.resolve({ data: null }) : DB.rpc('registration_preview', { p_camp: S.camp.id }),
+      ((S.camp.settings || {}).report_columns || []).indexOf('photo') >= 0 ? loadPhotos().catch(function () { return {}; }) : null
     ]).then(function (r) {
       var list = must(r[0]) || [], prev = must(r[1]), st = S.camp.settings || {};
       var off = st.report_enabled === false;

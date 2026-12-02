@@ -80,3 +80,15 @@ test('campers not approved yet are counted and noted', () => {
   assert.doesNotMatch(e.text, /Avi Levi \(not approved/);
   assert.match(e.html, /<tr style="background:#fbf6e9"><td[^>]*><strong>Dovi Levi<\/strong> <span[^>]*>\(not approved yet\)/);
 });
+
+test('the Photo column shows a small picture in the email and nothing in the text', () => {
+  const data = { from: '2026-12-01T13:00:00Z', to: '2026-12-02T13:00:00Z', campers: 2, families: 1, new_families: 1,
+    list: [{ parents: 'A & B Levi', campers: [{ id: 'k1', name: 'Yosef Levi', grade: '8th' }, { id: 'k2', name: 'Dov Levi', grade: '6th' }] }] };
+  const cols = reportColumns(['photo', 'name', 'grade']);
+  assert.deepEqual(cols.map(c => c.label), ['Photo', 'Camper', 'Grade']);
+  const mail = buildReportEmail({ name: 'Camp One' }, data, 'https://x', 'America/New_York', cols, { k1: 'https://files.example/thumb.jpg?a=1&b=2' });
+  assert.equal((mail.html.match(/<img /g) || []).length, 1, 'one camper has a picture');
+  assert.match(mail.html, /src="https:\/\/files\.example\/thumb\.jpg\?a=1&amp;b=2"/);
+  assert.match(mail.text, /- Yosef Levi, 8th/);
+  assert.doesNotMatch(mail.text, /thumb/);
+});
