@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Camp Roster photos",
+  "version": "1.0.0",
+  "description": "Once a day, copies new camper photos from Camp Flow's camper list to the Camp Roster app.",
+  "permissions": ["alarms", "storage", "tabs"],
+  "host_permissions": ["https://app.campflow.org/*", "https://roster.wgcamps.com/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Camp Roster photos" },
+  "content_scripts": [
+    { "matches": ["https://app.campflow.org/c/*"], "js": ["campflow.js"], "run_at": "document_idle" },
+    { "matches": ["https://roster.wgcamps.com/*"], "js": ["roster.js"], "run_at": "document_start" }
+  ]
+}

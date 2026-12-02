@@ -146,16 +146,17 @@ async function reportNow(db, camp, by) {
   return makeReport(db, camp, { date: zoned(now, tz).date, from, to: now.toISOString(), manual: true, by });
 }
 
-// Links to the small pictures of the campers on a report, for the Photo column. The pictures are private,
-// so each link is signed and stops working after two weeks.
+// Links to the pictures of the campers on a report, for the Photo column: a small one shown in the email and the
+// large one it opens when tapped. The pictures are private, so each link is signed and stops working after two weeks.
 async function reportPhotos(db, data) {
   try {
     const ids = (data.list || []).flatMap(f => (f.campers || []).map(c => c.id)).filter(Boolean);
     if (!ids.length) return {};
     const { data: rows } = await db.from('campers').select('id, photo_path').in('id', ids).not('photo_path', 'is', null);
     if (!rows?.length) return {};
-    const { data: urls } = await db.storage.from('camper-photos').createSignedUrls(rows.map(r => r.photo_path.replace(/\/photo-([^/]+)$/, '/thumb-$1')), 14 * 86400);
-    return Object.fromEntries(rows.map((r, i) => [r.id, urls?.[i]?.signedUrl]).filter(x => x[1]));
+    const st = db.storage.from('camper-photos'), life = 14 * 86400;
+    const [{ data: thumbs }, { data: fulls }] = await Promise.all([st.createSignedUrls(rows.map(r => r.photo_path.replace(/\/photo-([^/]+)$/, '/thumb-$1')), life), st.createSignedUrls(rows.map(r => r.photo_path), life)]);
+    return Object.fromEntries(rows.map((r, i) => [r.id, { thumb: thumbs?.[i]?.signedUrl, full: fulls?.[i]?.signedUrl }]).filter(x => x[1].thumb));
   } catch { return {}; }   // a report without pictures is better than no report
 }
 

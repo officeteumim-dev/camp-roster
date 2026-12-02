@@ -92,3 +92,9 @@ test('the Photo column shows a small picture in the email and nothing in the tex
   assert.match(mail.text, /- Yosef Levi, 8th/);
   assert.doesNotMatch(mail.text, /thumb/);
 });
+
+test('tapping the picture in the email opens the large one', () => {
+  const data = { from: '2026-12-01T13:00:00Z', to: '2026-12-02T13:00:00Z', campers: 1, families: 1, new_families: 1, list: [{ campers: [{ id: 'k1', name: 'Yosef Levi' }] }] };
+  const mail = buildReportEmail({ name: 'Camp One' }, data, 'https://x', 'America/New_York', reportColumns(['photo', 'name']), { k1: { thumb: 'https://f.example/thumb.jpg', full: 'https://f.example/photo.jpg' } });
+  assert.match(mail.html, /<a href="https:\/\/f\.example\/photo\.jpg"[^>]*><img src="https:\/\/f\.example\/thumb\.jpg"/);
+});

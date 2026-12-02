@@ -554,7 +554,7 @@
     var canOpen = can('roster');
     rows.forEach(function (r) {
       var cls = [canOpen ? 'click' : '', unapproved(r) ? 'pending' : ''].filter(Boolean).join(' ');
-      html += '<tr' + (cls ? ' class="' + cls + '"' : '') + (canOpen ? ' data-id="' + r.id + '" tabindex="0"' : '') + (unapproved(r) ? ' title="' + esc(r.approval_status) + ' in Camp Flow"' : '') + '>' + (hasPh ? '<td class="phcol">' + (pm[r.id] && pm[r.id].thumb ? '<img class="thumb" loading="lazy" alt="" src="' + esc(pm[r.id].thumb) + '">' : '') + '</td>' : '') + cols.map(function (c) {
+      html += '<tr' + (cls ? ' class="' + cls + '"' : '') + (canOpen ? ' data-id="' + r.id + '" tabindex="0"' : '') + (unapproved(r) ? ' title="' + esc(r.approval_status) + ' in Camp Flow"' : '') + '>' + (hasPh ? '<td class="phcol">' + (pm[r.id] && pm[r.id].thumb ? '<img class="thumb" loading="lazy" alt="Photo" title="Tap to enlarge" data-zoom="' + esc(pm[r.id].path) + '" src="' + esc(pm[r.id].thumb) + '">' : '') + '</td>' : '') + cols.map(function (c) {
         var v = c[2](r);
         if (c[0] === 'alert' && v) return '<td><strong style="color:var(--bad-ink)">' + esc(v) + '</strong></td>';
         if ((c[0] === 'fphone' || c[0] === 'mphone') && v) return '<td style="white-space:nowrap"><a href="tel:' + esc(String(v).replace(/[^\d+]/g, '')) + '">' + esc(v) + '</a></td>';
@@ -1264,6 +1264,10 @@
       return new Promise(function (ok, no) { c.toBlob(function (b) { if (b) ok(b); else no(said('That picture could not be read.')); }, 'image/jpeg', 0.85); });
     }, function () { throw said('That file is not a picture this browser can read. Use a JPG or PNG.'); });
   }
+  function dataUrlBlob(u) {
+    var m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+\/=]+)$/i.exec(String(u || '')); if (!m) return null;
+    try { var bin = atob(m[2]), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: m[1] }); } catch (e) { return null; }
+  }
   function thumbOf(path) { return path.replace(/\/photo-([^\/]+)$/, '/thumb-$1'); }
   function savePhoto(camperId, blob, oldPath) {
     var st = sb.storage.from('camper-photos'), path = S.camp.id + '/' + camperId + '/photo-' + Date.now().toString(36) + '.jpg';
@@ -1293,6 +1297,27 @@
       });
     });
   }
+  // Tap or click any camper picture to see it large; tap again, or press Escape, to close.
+  function zoomPhoto(path, name) {
+    var old = document.getElementById('zoom'); if (old) old.remove();
+    var z = document.createElement('div'); z.id = 'zoom'; z.setAttribute('role', 'dialog'); z.setAttribute('aria-label', name ? 'Photo of ' + name : 'Camper photo');
+    z.innerHTML = '<div class="zoomin"><p class="muted">Loading…</p></div><button class="zoomx" aria-label="Close">×</button>';
+    var close = function () { z.remove(); document.removeEventListener('keydown', key); };
+    var key = function (e) { if (e.key === 'Escape') close(); };
+    z.onclick = close; document.addEventListener('keydown', key); document.body.appendChild(z);
+    sb.storage.from('camper-photos').createSignedUrl(path, 600).then(function (r) {
+      var box = z.querySelector('.zoomin'); if (!box) return;
+      if (r.error) { box.innerHTML = '<p>That photo could not be opened.</p>'; return; }
+      box.innerHTML = '<img alt="' + esc(name ? 'Photo of ' + name : 'Camper photo') + '" src="' + esc(r.data.signedUrl) + '">' + (name ? '<p>' + esc(name) + '</p>' : '');
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest && e.target.closest('[data-zoom]'); if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    var name = t.getAttribute('data-zoom-name');
+    if (!name) { var a = t.closest('tr') && t.closest('tr').querySelector('a[href^="#camper/"]'); name = a ? a.textContent.trim() : ''; }
+    zoomPhoto(t.getAttribute('data-zoom'), name);
+  }, true);
   // The picture on a camper's page, with Add / Replace / Remove for people who may change photos.
   function photoBox(c) {
     if (S.demo || !can('photos')) return;
@@ -1300,7 +1325,7 @@
     var box = document.createElement('div'); box.className = 'cphoto'; h.parentNode.insertBefore(box, h);
     var edit = can('photos', 'change');
     var draw = function (url) {
-      box.innerHTML = (url ? '<img alt="Photo of ' + esc(c.first_name + ' ' + c.last_name) + '" src="' + esc(url) + '">' : '<div class="nophoto">No photo</div>') +
+      box.innerHTML = (url ? '<img alt="Photo of ' + esc(c.first_name + ' ' + c.last_name) + '" title="Tap to enlarge" data-zoom="' + esc(c.photo_path) + '" data-zoom-name="' + esc(c.first_name + ' ' + c.last_name) + '" src="' + esc(url) + '">' : '<div class="nophoto">No photo</div>') +
         (edit ? '<div class="row noprint"><label class="btn small">' + (c.photo_path ? 'Replace' : 'Add photo') + '<input type="file" accept="image/*" hidden id="cphotof"></label>' + (c.photo_path ? '<button class="small" id="cphotox">Remove</button>' : '') + '</div>' : '');
       var f = document.getElementById('cphotof');
       if (f) f.onchange = function () {
@@ -1336,17 +1361,21 @@
   }
   function photoImportCard() {
     if (S.demo || !can('photos', 'change')) return '';
-    return '<div class="card"><h2 style="margin-top:0">Camper photos from Camp Flow</h2><p class="small muted">Camp Flow does not send photos in its reports, so they are copied over from its camper list. Do this on a computer, in Chrome, signed in to both sites.</p>' +
-      '<ol class="small"><li>Drag this button to your bookmarks bar (once): <a class="btn small" id="phbm" href="' + esc(photoBookmark()) + '">Send photos to Roster</a></li>' +
+    return '<div class="card"><h2 style="margin-top:0">Camper photos from Camp Flow</h2><p class="small muted">Camp Flow does not send photos in its reports, so they are copied from its camper list in Chrome, on a computer signed in to both Camp Flow and this site. Campers who already have a photo are skipped.</p>' +
+      '<h3>By itself, every day</h3><ol class="small"><li><a href="camp-roster-photos.zip" download>Download the Camp Roster photos extension</a> and unzip it (double-click the file).</li>' +
+      '<li>In Chrome, go to <code>chrome://extensions</code>, turn on "Developer mode" (top right), click "Load unpacked" and choose the <code>camp-roster-photos</code> folder.</li>' +
+      '<li>Open Camp Flow once in that Chrome, so the extension learns where your camper list is.</li>' +
+      '<li>That is all. Once a day, after 5 a.m., it copies any new photos in the background. If the computer was off or asleep, it runs when Chrome is next open. Click its icon (the puzzle piece in Chrome\'s toolbar) to see the last result or to copy right now.</li></ol>' +
+      '<h3>By hand</h3><ol class="small"><li>Drag this button to your bookmarks bar (once): <a class="btn small" id="phbm" href="' + esc(photoBookmark()) + '">Send photos to Roster</a></li>' +
       '<li>In Camp Flow, open Campers → List. Make sure the Photo and ID columns show, and set the page size to 500 so everyone is on one page.</li>' +
-      '<li>Click the bookmark. A new tab opens here and saves each picture to its camper. Campers who already have a photo are skipped.</li></ol></div>';
+      '<li>Click the bookmark. A new tab opens here and saves each picture to its camper.</li></ol></div>';
   }
   // The tab the bookmark opens: takes pictures from the Camp Flow tab that opened it, and nothing from anywhere else.
   function photosIn() {
     markPage('imports', 'Camper photos');
     if (S.demo || !can('photos', 'change')) { $main.innerHTML = '<div class="card">Your role can\'t add camper photos in ' + esc(S.camp.name) + '.</div>'; return; }
-    if (!window.opener) { $main.innerHTML = '<div class="card"><h2 style="margin-top:0">Camper photos from Camp Flow</h2><p>This page is opened by the "Send photos to Roster" bookmark, from Camp Flow\'s camper list.</p><p><a href="#imports">How to set it up</a></p></div>'; return; }
-    $main.innerHTML = '<h1>Camper photos from Camp Flow</h1><div class="card"><p id="pin"><strong>Waiting for Camp Flow…</strong></p><p class="small muted">Keep this tab and the Camp Flow tab open until it says it is finished.</p><div id="pinlist" class="small"></div></div>';
+    var ext = !window.opener;   // no Camp Flow tab opened this one: the Chrome extension may be driving it
+    $main.innerHTML = '<h1>Camper photos from Camp Flow</h1><div class="card"><p id="pin"><strong>Waiting for Camp Flow…</strong></p><p class="small muted">' + (ext ? 'This page is used by the Camp Roster photos extension, or opened by the "Send photos to Roster" bookmark from Camp Flow\'s camper list. <a href="#imports">How to set it up</a>' : 'Keep this tab and the Camp Flow tab open until it says it is finished.') + '</p><div id="pinlist" class="small"></div></div>';
     var st = { got: 0, saved: 0, skipped: 0, nomatch: [], failed: [], total: null, q: Promise.resolve() };
     var say = function (end) {
       var el = document.getElementById('pin'); if (!el) return;
@@ -1360,19 +1389,28 @@
       if (S.photosInBound) window.removeEventListener('message', S.photosInBound);
       S.photosInBound = function (e) {
         var d = e.data;
-        if (e.origin !== CAMPFLOW_ORIGIN || e.source !== window.opener || !d) return;
-        if (d.type === 'campflow-photos-done') { st.total = d.total; st.q = st.q.then(function () { S.pmap = null; say(true); }); return; }
+        if (!d || !(ext ? e.origin === location.origin && e.source === window && d.via === 'extension' : e.origin === CAMPFLOW_ORIGIN && e.source === window.opener)) return;
+        if (d.type === 'campflow-photos-done') {
+          st.total = d.total;
+          st.q = st.q.then(function () { S.pmap = null; say(true); if (ext) window.postMessage({ type: 'roster-photos-result', saved: st.saved, skipped: st.skipped, nomatch: st.nomatch, failed: st.failed }, location.origin); });
+          return;
+        }
         if (d.type !== 'campflow-photo') return;
         st.q = st.q.then(function () {
           var name = String(d.name || d.id || '').slice(0, 80), row = by['campflow:camper:' + String(d.id || '').trim()];
           if (!row) { st.nomatch.push(name); return; }
           if (row.photo_path) { st.skipped++; return; }
-          if (!(d.blob instanceof Blob) || !/^image\//.test(d.blob.type) || d.blob.size > 5 * 1024 * 1024) { st.failed.push(name); return; }
-          return savePhoto(row.camper_id, d.blob, null).then(function (path) { row.photo_path = path; st.saved++; }, function () { st.failed.push(name); });
+          var blob = d.blob instanceof Blob ? d.blob : dataUrlBlob(d.dataUrl);
+          if (!blob || !/^image\//.test(blob.type) || blob.size > 5 * 1024 * 1024) { st.failed.push(name); return; }
+          return savePhoto(row.camper_id, blob, null).then(function (path) { row.photo_path = path; st.saved++; }, function () { st.failed.push(name); });
         }).then(function () { say(false); });
       };
       window.addEventListener('message', S.photosInBound);
-      window.opener.postMessage({ type: 'roster-photos-ready' }, CAMPFLOW_ORIGIN);
+      if (!ext) { window.opener.postMessage({ type: 'roster-photos-ready' }, CAMPFLOW_ORIGIN); return; }
+      // The extension is told which Camp Flow campers are on this roster and still need a picture, so it fetches only those.
+      var rows = (S.photos && S.photos.rows) || [], idOf = function (r) { return String(r.external_id || '').replace('campflow:camper:', ''); };
+      var cf = rows.filter(function (r) { return /^campflow:camper:/.test(r.external_id || ''); });
+      window.postMessage({ type: 'roster-photos-ready', camp: S.camp.name, known: cf.map(idOf), have: cf.filter(function (r) { return r.photo_path; }).map(idOf) }, location.origin);
     }).catch(fail);
   }
 
@@ -1962,7 +2000,7 @@
           return '<tr' + (p ? ' class="pending"' : '') + '>' + cols.map(function (c) {
             var v = c.get(r.c, r.f, data), isName = ['name', 'first', 'last'].indexOf(c.key) >= 0, note = isName && p && !named ? ' <span class="small muted">(not approved yet)</span>' : '';
             if (isName) named = true;
-            if (c.key === 'photo') { var ph = S.photos && S.photos.camp === S.camp.id && S.photos.map[r.c.id]; return '<td class="phcol">' + (ph && ph.thumb ? '<img class="thumb" loading="lazy" alt="" src="' + esc(ph.thumb) + '">' : '') + '</td>'; }
+            if (c.key === 'photo') { var ph = S.photos && S.photos.camp === S.camp.id && S.photos.map[r.c.id]; return '<td class="phcol">' + (ph && ph.thumb ? '<img class="thumb" loading="lazy" alt="Photo" title="Tap to enlarge" data-zoom="' + esc(ph.path) + '" src="' + esc(ph.thumb) + '">' : '') + '</td>'; }
             return '<td>' + (isName && r.c.id ? '<a href="#camper/' + esc(r.c.id) + '">' + esc(v) + '</a>' : esc(v)) + note + '</td>';
           }).join('') + '</tr>';
         }).join('') +

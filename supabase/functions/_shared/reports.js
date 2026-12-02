@@ -119,7 +119,8 @@ export function reportColumns(chosen, customLabels = {}) {
 }
 
 // The report email. data: registration_report() output; columns: reportColumns(...);
-// photos: { camper id: link to a small picture } for the Photo column, when it is chosen.
+// photos: { camper id: { thumb, full } } (links to the small picture and to the large one it opens when tapped)
+// for the Photo column, when it is chosen.
 export function buildReportEmail(camp, data, appUrl, tz = 'America/New_York', columns = reportColumns(null), photos = {}) {
   const n = +data.campers, period = `${when(data.from, tz)} to ${when(data.to, tz)}`;
   const subject = `${camp.name}: ${n ? `${n} new camper${n === 1 ? '' : 's'}` : 'no new registrations'} (${new Date(data.to).toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' })})`;
@@ -135,7 +136,7 @@ export function buildReportEmail(camp, data, appUrl, tz = 'America/New_York', co
   const td = 'padding:6px 10px 6px 0;border-bottom:1px solid #e4e2dc;vertical-align:top';
   const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1d1d1b;max-width:900px">
 <p style="margin:0;color:#66645e">${esc(camp.name)} · daily registration report</p><h2 style="margin:4px 0 2px">${esc(head)}</h2><p style="margin:0 0 14px;color:#66645e">${esc(period)}</p>
-${rows.length ? `<table style="border-collapse:collapse;width:100%"><tr>${columns.map(c => `<th style="${th}">${esc(c.label)}</th>`).join('')}</tr>${rows.map((r, n) => { let named = false; return `<tr${pending[n] ? ' style="background:#fbf6e9"' : ''}>${r.map((v, i) => { const isName = ['name', 'first', 'last'].includes(columns[i].key), note = isName && pending[n] && !named ? ' <span style="color:#66645e;font-size:12px">(not approved yet)</span>' : ''; if (isName) named = true; if (columns[i].key === 'photo') return `<td style="${td};width:44px">${photos[ids[n]] ? `<img src="${esc(photos[ids[n]])}" alt="" width="40" style="display:block;width:40px;height:auto;border-radius:4px">` : ''}</td>`; return `<td style="${td}">${isName ? `<strong>${esc(v)}</strong>` : esc(v)}${note}</td>`; }).join('')}</tr>`; }).join('')}</table>` : ''}
+${rows.length ? `<table style="border-collapse:collapse;width:100%"><tr>${columns.map(c => `<th style="${th}">${esc(c.label)}</th>`).join('')}</tr>${rows.map((r, n) => { let named = false; return `<tr${pending[n] ? ' style="background:#fbf6e9"' : ''}>${r.map((v, i) => { const isName = ['name', 'first', 'last'].includes(columns[i].key), note = isName && pending[n] && !named ? ' <span style="color:#66645e;font-size:12px">(not approved yet)</span>' : ''; if (isName) named = true; if (columns[i].key === 'photo') { const p = photos[ids[n]], thumb = p && (p.thumb || p), img = thumb ? `<img src="${esc(thumb)}" alt="Photo" width="40" style="display:block;width:40px;height:auto;border-radius:4px;border:0">` : ''; return `<td style="${td};width:44px">${img && p.full ? `<a href="${esc(p.full)}" title="Tap to enlarge">${img}</a>` : img}</td>`; } return `<td style="${td}">${isName ? `<strong>${esc(v)}</strong>` : esc(v)}${note}</td>`; }).join('')}</tr>`; }).join('')}</table>` : ''}
 <p style="margin-top:18px"><a href="${esc(appUrl)}/#reports" style="color:#1f5fae">All reports in the roster app</a></p></div>`;
   return { subject, text, html };
 }

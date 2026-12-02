@@ -91,7 +91,10 @@ async function newPage(width, fake = FAKE) {
   page.on('console', m => { if (m.type() === 'error') errors.push(`${page.url()}: console: ${m.text()}`); });
   page.on('dialog', d => d.accept('Please send a clearer photo.'));
   await ctx.addInitScript(f => { window.FAKE = f; }, fake);
-  await ctx.route('**/*', async route => {
+  await ctx.route('**/*', serve);
+  return page;
+}
+async function serve(route) {
     const u = new URL(route.request().url());
     if (u.hostname === 'fonts.googleapis.com') return route.fulfill({ contentType: 'text/css', body: '' });
     if (u.hostname === 'cdn.jsdelivr.net') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(here, 'fake-supabase.js'), 'utf8') });
@@ -101,7 +104,7 @@ async function newPage(width, fake = FAKE) {
       return route.fulfill({ json: portalView });
     }
     if (u.hostname === 'fake.supabase.co') return route.fulfill({ json: { sent: 1, skipped: 0, failed: 0, link: 'https://x/portal.html?t=abc' } });
-    if (u.hostname === 'app.test') {
+    if (u.hostname === 'app.test' || u.hostname === 'roster.wgcamps.com') {
       if (u.pathname === '/config.js') return route.fulfill({ contentType: 'text/javascript', body: "window.ROSTER_CONFIG={supabaseUrl:'https://fake.supabase.co',supabaseAnonKey:'anon',campSlug:'teumim'};" });
       const file = path.join(web, u.pathname === '/' ? 'index.html' : u.pathname);
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.pdf') ? 'application/pdf' : 'text/html';
@@ -113,8 +116,6 @@ async function newPage(width, fake = FAKE) {
         [['501', 'Levi, Yosef'], ['503', 'Cohen, Shmuel'], ['999', 'Else, Someone']].map(r => `<tr><td></td><td><img src="https://app.campflow.org/camp_1/mind_private/camper-profiles/${r[0]}/1_ca-pic.png"></td><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('') + '</tbody></table>' });
     }
     return route.abort();
-  });
-  return page;
 }
 
 const page = await newPage(1360);
@@ -680,6 +681,34 @@ if (serverCalls.length) errors.push('test camp called the server: ' + serverCall
   await ph.context().close();
 }
 
-await browser.close();
+
+await browser.close();   // free its memory before a second Chrome starts
+// ---------- The Chrome extension that copies photos by itself (skipped when this Chrome cannot load extensions) ----------
+{
+  const extDir = path.join(here, '../../extension');
+  const ctx = await pw.chromium.launchPersistentContext('', { executablePath: process.env.EXT_CHROME || '/usr/bin/google-chrome', headless: false,
+    args: ['--no-sandbox', '--headless=new', `--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`] });
+  let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 5000 }).catch(() => null);
+  if (!sw) console.log('(extension check skipped: this Chrome does not load unpacked extensions from the command line)');
+  else {
+    const fake = JSON.parse(JSON.stringify(FAKE));
+    await ctx.addInitScript(f => { if (location.hostname === 'roster.wgcamps.com') window.FAKE = f; }, fake);
+    await ctx.route('**/*', serve);
+    ctx.on('page', p => p.on('pageerror', e => errors.push(`extension ${p.url()}: ${e.message}`)));
+    const visit = await ctx.newPage();
+    await visit.goto('https://app.campflow.org/c/TOKEN/families'); await visit.waitForTimeout(500);   // any Camp Flow page teaches it where the list is
+    const learned = await sw.evaluate(() => chrome.storage.local.get('campersUrl'));
+    if (learned.campersUrl !== 'https://app.campflow.org/c/TOKEN/campers') throw new Error('extension did not learn the camper list address: ' + JSON.stringify(learned));
+    await sw.evaluate(() => start());
+    let res = null;
+    for (let i = 0; i < 120 && !res; i++) { await visit.waitForTimeout(500); res = (await sw.evaluate(() => chrome.storage.local.get('lastResult'))).lastResult; }
+    if (!res || !res.ok || !/^1 new photo saved, 1 not on the roster yet\.$/.test(res.text)) throw new Error('extension run: ' + JSON.stringify(res) + ' ' + JSON.stringify(await sw.evaluate(async () => ({ run: (await chrome.storage.session.get('run')).run, tabs: (await chrome.tabs.query({})).map(t => t.url + ' ' + t.status) }))) + ' ' + (await Promise.all(ctx.pages().map(async p => p.url().slice(0, 40) + ': ' + (await p.locator('body').innerText().catch(() => '?')).slice(0, 200)))).join(' | '));
+    if (ctx.pages().length !== 2) throw new Error('extension should close its two tabs, pages open: ' + ctx.pages().map(p => p.url()).join(' '));
+    console.log('extension: ' + res.text);
+  }
+  await ctx.close();
+}
+
+
 if (errors.length) { console.error('PAGE CHECK FAILED:\n' + errors.join('\n')); process.exit(1); }
 console.log('All pages opened without script errors. Screenshots in tests/browser/out/');
