@@ -374,6 +374,7 @@
     var allowed = allowedPages();
     var page = h[0] || (allowed[0] && allowed[0][0]);
     if (page === 'camper' && can('roster')) return camperPage(h[1]);
+    if (page === 'photos-in') return photosIn();
     if (page === 'staffroster' && h[1] && can('staff_roster')) { markPage('staffroster', 'Staff member'); return staffMemberPage(h[1]); }
     if (page === 'applications' && h[1] && can('applications')) { markPage('applications', 'Application'); return h[1] === 'setup' ? registrationSetup('camper') : h[1] === 'setup-staff' ? registrationSetup('staff') : applicationPage(h[1]); }
     if (page === 'reports' && h[1] && can('reports')) { markPage('reports', 'Report'); return reportsPage(h[1]); }
@@ -482,7 +483,7 @@
 
   function rosterPage() {
     $main.innerHTML = '<p class="muted">Loading…</p>';
-    loadRoster(true).then(drawRoster).catch(fail);
+    Promise.all([loadRoster(true), loadPhotos().catch(function () { return {}; })]).then(function (x) { S.pmap = x[1]; drawRoster(); }).catch(fail);
   }
 
   // Built-in columns plus the camp's custom details (Settings → Who can see what) this person may see.
@@ -545,14 +546,15 @@
     var nPend = rows.filter(unapproved).length;
     html += '<p class="small muted">' + rows.length + ' of ' + all.length + ' campers · click a column heading to sort' +
       (nPend ? ' · <span class="pendkey"></span> ' + nPend + ' not approved yet in Camp Flow' : '') + '</p>';
-    html += '<div class="wrap"><table class="grid"><thead><tr>' + cols.map(function (c) {
+    var pm = S.pmap || {}, hasPh = Object.keys(pm).length > 0;
+    html += '<div class="wrap"><table class="grid"><thead><tr>' + (hasPh ? '<th class="phcol"><span class="sr-only">Photo</span></th>' : '') + cols.map(function (c) {
       var on = c[0] === R.sort;
       return '<th aria-sort="' + (on ? (R.dir > 0 ? 'ascending' : 'descending') : 'none') + '"><button class="sortbtn" data-sort="' + c[0] + '">' + esc(c[1]) + (on ? (R.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>';
     }).join('') + '</tr></thead><tbody>';
     var canOpen = can('roster');
     rows.forEach(function (r) {
       var cls = [canOpen ? 'click' : '', unapproved(r) ? 'pending' : ''].filter(Boolean).join(' ');
-      html += '<tr' + (cls ? ' class="' + cls + '"' : '') + (canOpen ? ' data-id="' + r.id + '" tabindex="0"' : '') + (unapproved(r) ? ' title="' + esc(r.approval_status) + ' in Camp Flow"' : '') + '>' + cols.map(function (c) {
+      html += '<tr' + (cls ? ' class="' + cls + '"' : '') + (canOpen ? ' data-id="' + r.id + '" tabindex="0"' : '') + (unapproved(r) ? ' title="' + esc(r.approval_status) + ' in Camp Flow"' : '') + '>' + (hasPh ? '<td class="phcol">' + (pm[r.id] && pm[r.id].thumb ? '<img class="thumb" loading="lazy" alt="" src="' + esc(pm[r.id].thumb) + '">' : '') + '</td>' : '') + cols.map(function (c) {
         var v = c[2](r);
         if (c[0] === 'alert' && v) return '<td><strong style="color:var(--bad-ink)">' + esc(v) + '</strong></td>';
         if ((c[0] === 'fphone' || c[0] === 'mphone') && v) return '<td style="white-space:nowrap"><a href="tel:' + esc(String(v).replace(/[^\d+]/g, '')) + '">' + esc(v) + '</a></td>';
@@ -712,6 +714,7 @@
       ]).then(function (x) {
         var al = (must(x[6]) || []).find(function (a) { return a.camper_id === id; });
         drawCamper(c, must(x[0]), must(x[1]) || [], must(x[2]), must(x[3]) || [], must(x[5]) || [], al ? al.alert : '', must(x[7]) || []);
+        photoBox(c);
       });
     }).catch(fail);
   }
@@ -962,7 +965,7 @@
         '<div class="card"><input type="file" id="xf" accept=".xlsx"> <button class="primary" id="xb">Import</button><div id="xr"></div></div>' +
         '<div class="wrap"><table class="grid"><thead><tr><th>When</th><th>Report</th><th>From</th><th>Result</th><th>Notes</th></tr></thead><tbody>' +
         runs.map(function (x) { return '<tr><td>' + esc(when(x.created_at)) + '</td><td>' + esc(x.report) + '</td><td class="small">' + esc(x.via === 'email' ? 'Camp Flow email' : x.via) + '</td><td class="small">' + esc(Object.keys(x.counts).map(function (k) { return k.replace(/_/g, ' ') + ': ' + x.counts[k]; }).join(', ')) + '</td><td class="small">' + (x.problems || []).slice(0, 5).map(function (p) { return esc((p.row ? 'Row ' + p.row + ': ' : '') + (p.camper ? p.camper + ': ' : '') + p.problem); }).join('<br>') + ((x.problems || []).length > 5 ? '<br>…and ' + (x.problems.length - 5) + ' more' : '') + '</td></tr>'; }).join('') +
-        (runs.length ? '' : '<tr><td colspan="5" class="muted">No imports yet.</td></tr>') + '</tbody></table></div>';
+        (runs.length ? '' : '<tr><td colspan="5" class="muted">No imports yet.</td></tr>') + '</tbody></table></div>' + photoImportCard();
       document.getElementById('xb').onclick = function () {
         var f = document.getElementById('xf').files[0]; if (!f) return toast('Choose the .xlsx file from Camp Flow first.');
         var b = document.getElementById('xb'); b.disabled = true;
@@ -1249,6 +1252,128 @@
       DB.from('staff_checks').select('*').eq('camp_id', S.camp.id).eq('season', season).limit(5000),
       DB.from('staff_check_batches').select('*').eq('camp_id', S.camp.id).eq('season', season).order('sent_on', { ascending: false })
     ]).then(function (r) { return { checks: must(r[0]) || [], batches: must(r[1]) || [] }; });
+  }
+
+  // ---------- Camper photos ----------
+  // One picture per camper in a private bucket: <camp>/<camper>/photo-<stamp>.jpg with a small thumb-<stamp>.jpg beside it.
+  function shrink(blob, max) {
+    return createImageBitmap(blob).then(function (bm) {
+      var k = Math.min(1, max / Math.max(bm.width, bm.height)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bm.width * k)); c.height = Math.max(1, Math.round(bm.height * k));
+      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+      return new Promise(function (ok, no) { c.toBlob(function (b) { if (b) ok(b); else no(said('That picture could not be read.')); }, 'image/jpeg', 0.85); });
+    }, function () { throw said('That file is not a picture this browser can read. Use a JPG or PNG.'); });
+  }
+  function thumbOf(path) { return path.replace(/\/photo-([^\/]+)$/, '/thumb-$1'); }
+  function savePhoto(camperId, blob, oldPath) {
+    var st = sb.storage.from('camper-photos'), path = S.camp.id + '/' + camperId + '/photo-' + Date.now().toString(36) + '.jpg';
+    var up = function (p, f) { return st.upload(p, f, { contentType: 'image/jpeg' }).then(function (r) { if (r.error) throw r.error; }); };
+    return Promise.all([shrink(blob, 1200), shrink(blob, 160)])
+      .then(function (b) { return up(path, b[0]).then(function () { return up(thumbOf(path), b[1]); }); })
+      .then(function () { return DB.rpc('set_camper_photo', { p_camper: camperId, p_path: path }).then(must); })
+      .then(function () { S.photos = null; if (oldPath) st.remove([oldPath, thumbOf(oldPath)]); return path; });
+  }
+  function removePhoto(camperId, oldPath) {
+    return DB.rpc('set_camper_photo', { p_camper: camperId, p_path: null }).then(must)
+      .then(function () { S.photos = null; return sb.storage.from('camper-photos').remove([oldPath, thumbOf(oldPath)]); });
+  }
+  // { camper id: { path, thumb (a link good for an hour) } }, kept for half an hour.
+  function loadPhotos(force) {
+    if (S.demo || !can('photos')) return Promise.resolve({});
+    if (!force && S.photos && S.photos.camp === S.camp.id && Date.now() - S.photos.at < 30 * 60000) return Promise.resolve(S.photos.map);
+    var camp = S.camp.id;
+    return DB.rpc('camper_photos', { p_camp: camp }).then(function (r) {
+      var rows = must(r) || [], have = rows.filter(function (x) { return x.photo_path; }), map = {};
+      var done = function () { S.photos = { camp: camp, at: Date.now(), map: map, rows: rows }; return map; };
+      if (!have.length) return done();
+      return sb.storage.from('camper-photos').createSignedUrls(have.map(function (x) { return thumbOf(x.photo_path); }), 3600).then(function (u) {
+        if (u.error) throw u.error;
+        have.forEach(function (x, i) { map[x.camper_id] = { path: x.photo_path, thumb: u.data[i] && u.data[i].signedUrl || '' }; });
+        return done();
+      });
+    });
+  }
+  // The picture on a camper's page, with Add / Replace / Remove for people who may change photos.
+  function photoBox(c) {
+    if (S.demo || !can('photos')) return;
+    var h = $main.querySelector('h1'); if (!h) return;
+    var box = document.createElement('div'); box.className = 'cphoto'; h.parentNode.insertBefore(box, h);
+    var edit = can('photos', 'change');
+    var draw = function (url) {
+      box.innerHTML = (url ? '<img alt="Photo of ' + esc(c.first_name + ' ' + c.last_name) + '" src="' + esc(url) + '">' : '<div class="nophoto">No photo</div>') +
+        (edit ? '<div class="row noprint"><label class="btn small">' + (c.photo_path ? 'Replace' : 'Add photo') + '<input type="file" accept="image/*" hidden id="cphotof"></label>' + (c.photo_path ? '<button class="small" id="cphotox">Remove</button>' : '') + '</div>' : '');
+      var f = document.getElementById('cphotof');
+      if (f) f.onchange = function () {
+        if (!f.files[0]) return;
+        box.classList.add('busy');
+        savePhoto(c.id, f.files[0], c.photo_path).then(function (path) { c.photo_path = path; toast('Photo saved'); show(); }).catch(fail).then(function () { box.classList.remove('busy'); });
+      };
+      var x = document.getElementById('cphotox');
+      if (x) x.onclick = function () {
+        if (!window.confirm('Remove this photo? It will be deleted.')) return;
+        var old = c.photo_path;
+        removePhoto(c.id, old).then(function () { c.photo_path = null; toast('Photo removed'); show(); }).catch(fail);
+      };
+    };
+    var show = function () {
+      if (!c.photo_path) return draw('');
+      sb.storage.from('camper-photos').createSignedUrl(c.photo_path, 3600).then(function (r) { draw(r.error ? '' : r.data.signedUrl); });
+    };
+    show();
+  }
+  // The bookmark that sends the pictures on Camp Flow's camper list to this site (run from the Camp Flow page).
+  var CAMPFLOW_ORIGIN = 'https://app.campflow.org';
+  function photoBookmark() {
+    var code = "(function(){var R='" + location.origin + "',hs=[].map.call(document.querySelectorAll('th'),function(t){return t.textContent.trim()}),pi=hs.indexOf('Photo'),ii=hs.indexOf('ID'),ni=hs.indexOf('Name');" +
+      "if(pi<0||ii<0){alert('Open the Campers list in Camp Flow and show the Photo and ID columns first.');return}" +
+      "var rows=[].filter.call(document.querySelectorAll('tbody tr'),function(r){var i=r.children[pi]&&r.children[pi].querySelector('img');return i&&/camper-profiles/.test(i.src)});" +
+      "if(!rows.length){alert('No camper photos on this page.');return}" +
+      "var w=window.open(R+'/#photos-in');if(!w){alert('Allow pop-ups for Camp Flow, then try again.');return}var sent=false;" +
+      "window.addEventListener('message',function(e){if(e.origin!==R||!e.data||e.data.type!=='roster-photos-ready'||sent)return;sent=true;var n=0;" +
+      "(function next(k){if(k>=rows.length){w.postMessage({type:'campflow-photos-done',total:rows.length,sent:n},R);return}var c=rows[k].children;" +
+      "fetch(c[pi].querySelector('img').src).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(b){n++;w.postMessage({type:'campflow-photo',id:c[ii].textContent.trim(),name:ni>=0?c[ni].innerText.trim().split('\\n')[0]:'',blob:b},R)}).catch(function(){}).then(function(){next(k+1)})})(0)})})();";
+    return 'javascript:' + encodeURIComponent(code);
+  }
+  function photoImportCard() {
+    if (S.demo || !can('photos', 'change')) return '';
+    return '<div class="card"><h2 style="margin-top:0">Camper photos from Camp Flow</h2><p class="small muted">Camp Flow does not send photos in its reports, so they are copied over from its camper list. Do this on a computer, in Chrome, signed in to both sites.</p>' +
+      '<ol class="small"><li>Drag this button to your bookmarks bar (once): <a class="btn small" id="phbm" href="' + esc(photoBookmark()) + '">Send photos to Roster</a></li>' +
+      '<li>In Camp Flow, open Campers → List. Make sure the Photo and ID columns show, and set the page size to 500 so everyone is on one page.</li>' +
+      '<li>Click the bookmark. A new tab opens here and saves each picture to its camper. Campers who already have a photo are skipped.</li></ol></div>';
+  }
+  // The tab the bookmark opens: takes pictures from the Camp Flow tab that opened it, and nothing from anywhere else.
+  function photosIn() {
+    markPage('imports', 'Camper photos');
+    if (S.demo || !can('photos', 'change')) { $main.innerHTML = '<div class="card">Your role can\'t add camper photos in ' + esc(S.camp.name) + '.</div>'; return; }
+    if (!window.opener) { $main.innerHTML = '<div class="card"><h2 style="margin-top:0">Camper photos from Camp Flow</h2><p>This page is opened by the "Send photos to Roster" bookmark, from Camp Flow\'s camper list.</p><p><a href="#imports">How to set it up</a></p></div>'; return; }
+    $main.innerHTML = '<h1>Camper photos from Camp Flow</h1><div class="card"><p id="pin"><strong>Waiting for Camp Flow…</strong></p><p class="small muted">Keep this tab and the Camp Flow tab open until it says it is finished.</p><div id="pinlist" class="small"></div></div>';
+    var st = { got: 0, saved: 0, skipped: 0, nomatch: [], failed: [], total: null, q: Promise.resolve() };
+    var say = function (end) {
+      var el = document.getElementById('pin'); if (!el) return;
+      el.innerHTML = '<strong>' + (end ? 'Finished.' : 'Working… ' + (st.saved + st.skipped + st.nomatch.length + st.failed.length) + (st.total ? ' of ' + st.total : '')) + '</strong> ' +
+        st.saved + ' saved, ' + st.skipped + ' already had a photo' + (st.nomatch.length ? ', ' + st.nomatch.length + ' not on this roster' : '') + (st.failed.length ? ', ' + st.failed.length + ' failed' : '') + '.';
+      document.getElementById('pinlist').innerHTML = (st.nomatch.length ? '<p>Not on this roster (they come in with the next Camp Flow import, then run this again): ' + st.nomatch.map(esc).join('; ') + '</p>' : '') +
+        (st.failed.length ? '<p>Could not be saved: ' + st.failed.map(esc).join('; ') + '</p>' : '') + (end ? '<p><a href="#roster">Open the roster</a></p>' : '');
+    };
+    loadPhotos(true).then(function () {
+      var by = {}; ((S.photos && S.photos.rows) || []).forEach(function (r) { if (r.external_id) by[r.external_id] = r; });
+      if (S.photosInBound) window.removeEventListener('message', S.photosInBound);
+      S.photosInBound = function (e) {
+        var d = e.data;
+        if (e.origin !== CAMPFLOW_ORIGIN || e.source !== window.opener || !d) return;
+        if (d.type === 'campflow-photos-done') { st.total = d.total; st.q = st.q.then(function () { S.pmap = null; say(true); }); return; }
+        if (d.type !== 'campflow-photo') return;
+        st.q = st.q.then(function () {
+          var name = String(d.name || d.id || '').slice(0, 80), row = by['campflow:camper:' + String(d.id || '').trim()];
+          if (!row) { st.nomatch.push(name); return; }
+          if (row.photo_path) { st.skipped++; return; }
+          if (!(d.blob instanceof Blob) || !/^image\//.test(d.blob.type) || d.blob.size > 5 * 1024 * 1024) { st.failed.push(name); return; }
+          return savePhoto(row.camper_id, d.blob, null).then(function (path) { row.photo_path = path; st.saved++; }, function () { st.failed.push(name); });
+        }).then(function () { say(false); });
+      };
+      window.addEventListener('message', S.photosInBound);
+      window.opener.postMessage({ type: 'roster-photos-ready' }, CAMPFLOW_ORIGIN);
+    }).catch(fail);
   }
 
   // Registry records (DCJS letters, NSOPW screenshots): private files, opened with a one-minute link.

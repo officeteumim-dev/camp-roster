@@ -38,7 +38,8 @@
         storage: { from: function (bucket) { return {
           upload: function (path) { (window.FAKE.uploads = window.FAKE.uploads || []).push({ bucket: bucket, path: path }); return Promise.resolve({ data: { path: path }, error: null }); },
           remove: function (paths) { (window.FAKE.removed = window.FAKE.removed || []).push.apply(window.FAKE.removed, paths); return Promise.resolve({ data: [], error: null }); },
-          createSignedUrl: function () { return Promise.resolve({ data: { signedUrl: 'about:blank' }, error: null }); },
+          createSignedUrls: function (paths) { return Promise.resolve({ data: paths.map(function () { return { signedUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }; }), error: null }); },
+          createSignedUrl: function () { return Promise.resolve({ data: { signedUrl: bucket === 'camper-photos' ? 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' : 'about:blank' }, error: null }); },
           uploadToSignedUrl: function () { return Promise.resolve({ data: {}, error: null }); }
         }; } }
       };

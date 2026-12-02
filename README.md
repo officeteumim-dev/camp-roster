@@ -84,3 +84,9 @@ node tests/browser/check.mjs     # opens every page in Chrome with made-up data,
 ## Changing things
 
 Ask Claude in a session with this repository. Work goes to the `staging` branch; it reaches the live site when you say "publish" (a merge to `main`). Pushing to `main` runs the tests, then updates the Supabase database and functions; Netlify republishes the website.
+
+## Camper photos
+
+Each camper can have one picture (private bucket `camper-photos`, files `<camp>/<camper>/photo-….jpg` with a small `thumb-….jpg`). "Camper photos" in Who can see what decides who sees and who changes them (office see and change, infirmary see by default). Add, replace or remove a picture on the camper's page; the roster shows thumbnails.
+
+Camp Flow does not include photos in its reports, so they are copied from its camper list in Chrome: Imports has a "Send photos to Roster" bookmark. Clicked on Camp Flow's Campers list (Photo and ID columns showing, page size 500), it opens `#photos-in` here and hands each picture over tab to tab; the roster matches by Camp Flow camper ID, shrinks and stores them, and skips campers who already have one. The receiving page accepts pictures only from `https://app.campflow.org` and only from the tab that opened it.

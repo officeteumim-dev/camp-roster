@@ -279,7 +279,7 @@ end $$; rollback;
 -- ---------- Who-sees-what table ----------
 do $$ begin
   assert (select count(*) from roles where camp_id = '00000000-0000-0000-0000-0000000000c1') = 6, 'six built-in roles';
-  assert (select count(*) from perm_items where camp_id = '00000000-0000-0000-0000-0000000000c1') = 15, 'fifteen built-in items (with the daily report, applications, staff roster, tax forms and registry checks)';
+  assert (select count(*) from perm_items where camp_id = '00000000-0000-0000-0000-0000000000c1') = 16, 'sixteen built-in items (with the daily report, applications, staff roster, tax forms, registry checks and camper photos)';
 end $$;
 
 -- Only the director edits the table; the director keeps full access.
@@ -820,6 +820,31 @@ set local role anon;
 do $$ begin
   assert registration_consents('camp-one', 'staff') = '[{"id":"background_check","title":"Background check","text":"I agree.","enabled":true}]', 'saved, tidied, and kept when other settings are saved';
   assert registration_consents('camp-one', 'camper') is null;
+end $$;
+rollback;
+
+-- ---------- Camper photos ----------
+begin;
+do $$ begin perform pg_temp.as_user('fin@x.org'); end $$;
+do $$ declare k uuid; begin
+  assert (select count(*) from camper_photos('00000000-0000-0000-0000-0000000000c1')) = 0, 'finance does not see photos by default';
+  assert not photo_file_ok('00000000-0000-0000-0000-0000000000c1/x/photo-1.jpg', 'see');
+  select id into k from campers where camp_id = '00000000-0000-0000-0000-0000000000c1' limit 1;
+  begin perform set_camper_photo(k, '00000000-0000-0000-0000-0000000000c1/' || k || '/photo-1.jpg'); raise exception 'finance set a photo';
+  exception when raise_exception then if sqlerrm <> 'Not allowed' then raise; end if; end;
+end $$;
+reset role;
+do $$ begin perform pg_temp.as_user('office@x.org'); end $$;
+do $$ declare k uuid; begin
+  select id into k from campers where camp_id = '00000000-0000-0000-0000-0000000000c1' and active limit 1;
+  assert photo_file_ok('00000000-0000-0000-0000-0000000000c1/x/photo-1.jpg', 'change'), 'office may add photos';
+  assert not photo_file_ok('00000000-0000-0000-0000-0000000000c2/x/photo-1.jpg', 'see'), 'not another camp''s';
+  begin perform set_camper_photo(k, '00000000-0000-0000-0000-0000000000c1/someone-else/photo-1.jpg'); raise exception 'photo from another folder';
+  exception when raise_exception then if sqlerrm not like 'Wrong folder%' then raise; end if; end;
+  perform set_camper_photo(k, '00000000-0000-0000-0000-0000000000c1/' || k || '/photo-1.jpg');
+  assert (select count(*) from camper_photos('00000000-0000-0000-0000-0000000000c1') where photo_path is not null) = 1;
+  perform set_camper_photo(k, null);
+  assert (select count(*) from camper_photos('00000000-0000-0000-0000-0000000000c1') where photo_path is not null) = 0;
 end $$;
 rollback;
 

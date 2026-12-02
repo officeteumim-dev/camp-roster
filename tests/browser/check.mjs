@@ -38,7 +38,8 @@ const FAKE = {
     sfsp_connection: { sfsp_camp_id: 'abc', sfsp_form_url: 'https://www.wgcamps.com/apply.html', has_secret: true },
     log_file_view: null,
     my_permissions: { director: true, items: {}, roles: [{ role: 'director', label: 'Director', scope: 'camp' }] },
-    camper_alerts: [{ camper_id: 'k1', alert: 'Peanut allergy, EpiPen' }]
+    camper_alerts: [{ camper_id: 'k1', alert: 'Peanut allergy, EpiPen' }],
+    camper_photos: [{ camper_id: 'k1', external_id: 'campflow:camper:501', photo_path: 'c1/k1/photo-a.jpg' }, { camper_id: 'k3', external_id: 'campflow:camper:503', photo_path: null }]
   },
   tables: {
     camps: [camp], requirements: reqs,
@@ -106,6 +107,11 @@ async function newPage(width, fake = FAKE) {
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.pdf') ? 'application/pdf' : 'text/html';
       try { return route.fulfill({ contentType: type, body: await readFile(file) }); } catch { return route.fulfill({ status: 404, body: '' }); }
     }
+    if (u.hostname === 'app.campflow.org') {
+      if (u.pathname.endsWith('.png')) return route.fulfill({ contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+      return route.fulfill({ contentType: 'text/html', body: '<table><thead><tr><th></th><th>Photo</th><th>ID</th><th>Name</th></tr></thead><tbody>' +
+        [['501', 'Levi, Yosef'], ['503', 'Cohen, Shmuel'], ['999', 'Else, Someone']].map(r => `<tr><td></td><td><img src="https://app.campflow.org/camp_1/mind_private/camper-profiles/${r[0]}/1_ca-pic.png"></td><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('') + '</tbody></table>' });
+    }
     return route.abort();
   });
   return page;
@@ -123,14 +129,14 @@ for (const h of ['roster', 'forms', 'camper/k1', 'settings/access', 'bunks', 'my
 await page.goto('http://app.test/#roster'); await page.waitForTimeout(300);
 await page.locator('summary', { hasText: 'Grade' }).click();
 await page.locator('[data-f="grade"][value="8th"]').check(); await page.waitForTimeout(100);
-let names = await page.locator('table.grid tbody td:nth-child(2)').allInnerTexts();
+let names = await page.locator('table.grid tbody td:nth-child(3)').allInnerTexts();
 if (names.join() !== 'Yosef') errors.push(`grade filter shows ${names.join()}`);
 await page.locator('[data-f="grade"][value="10th"]').check(); await page.waitForTimeout(100);
 await page.locator('[data-sort="grade"]').click(); await page.waitForTimeout(100);
-names = await page.locator('table.grid tbody td:nth-child(2)').allInnerTexts();
+names = await page.locator('table.grid tbody td:nth-child(3)').allInnerTexts();
 if (names.join() !== 'Yosef,Shmuel') errors.push(`grade sort shows ${names.join()}`);
 await page.locator('[data-sort="grade"]').click(); await page.waitForTimeout(100);
-names = await page.locator('table.grid tbody td:nth-child(2)').allInnerTexts();
+names = await page.locator('table.grid tbody td:nth-child(3)').allInnerTexts();
 if (names.join() !== 'Shmuel,Yosef') errors.push(`grade sort descending shows ${names.join()}`);
 await page.screenshot({ path: path.join(out, 'staff-roster-filtered.png'), fullPage: true });
 const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#rcsv').click()]);
@@ -644,6 +650,35 @@ await viewAs('director');
 await demo.goto('http://app.test/#camper/00000000-0000-0000-0000-000000000999'); await demo.waitForTimeout(400);
 if (!/Camper not found/.test(await demo.locator('main').innerText())) errors.push('missing camper page not handled');
 if (serverCalls.length) errors.push('test camp called the server: ' + serverCalls.slice(0, 3).join(', '));
+
+
+// ---------- Camper photos: thumbnails, the camper page, and the bookmark that brings them from Camp Flow ----------
+{
+  const withPhoto = JSON.parse(JSON.stringify(FAKE)); withPhoto.tables.campers[0].photo_path = 'c1/k1/photo-a.jpg';
+  const ph = await newPage(1200, withPhoto);
+  await ph.goto('http://app.test/#roster'); await ph.waitForTimeout(700);
+  if (await ph.locator('img.thumb').count() !== 1) throw new Error('roster should show one camper thumbnail');
+  await ph.goto('http://app.test/#camper/k1'); await ph.waitForTimeout(700);
+  if (!(await ph.locator('.cphoto img').count())) throw new Error('camper page should show the photo');
+  if (!(await ph.locator('.cphoto', { hasText: 'Replace' }).count())) throw new Error('director can replace the photo');
+  await ph.screenshot({ path: path.join(out, 'camper-photo.png') });
+  await ph.goto('http://app.test/#imports'); await ph.waitForTimeout(600);
+  const href = await ph.locator('#phbm').getAttribute('href');
+  if (!href.startsWith('javascript:')) throw new Error('photo bookmark missing');
+  await ph.goto('http://app.test/#photos-in'); await ph.waitForTimeout(400);
+  if (!(await ph.locator('text=opened by the "Send photos to Roster" bookmark').count())) throw new Error('photos-in without Camp Flow should explain itself');
+  const cf = await ph.context().newPage();
+  await cf.goto('https://app.campflow.org/c/x/campers');
+  const [pop] = await Promise.all([cf.waitForEvent('popup'), cf.evaluate(code => { (0, eval)(code); }, decodeURIComponent(href.slice('javascript:'.length)))]);
+  pop.on('pageerror', e => errors.push(`photos-in: ${e.message}`));
+  await pop.waitForSelector('#pin:has-text("Finished.")', { timeout: 8000 });
+  const txt = await pop.locator('#pin').innerText();
+  if (!/1 saved, 1 already had a photo, 1 not on this roster/.test(txt)) throw new Error('photo import summary wrong: ' + txt);
+  const ups = await pop.evaluate(() => window.FAKE.uploads.filter(u => u.bucket === 'camper-photos').map(u => u.path));
+  if (ups.length !== 2 || !/^c1\/k3\/photo-.*\.jpg$/.test(ups[0]) || !/^c1\/k3\/thumb-.*\.jpg$/.test(ups[1])) throw new Error('photo uploads wrong: ' + ups.join(', '));
+  await pop.screenshot({ path: path.join(out, 'photos-in.png') });
+  await ph.context().close();
+}
 
 await browser.close();
 if (errors.length) { console.error('PAGE CHECK FAILED:\n' + errors.join('\n')); process.exit(1); }
